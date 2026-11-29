@@ -47,6 +47,8 @@ class NativeMate:
     occurrence_ids: tuple[str, ...]
     kind: str
     source: SourceRevision
+    # None preserves fail-closed behavior for adapters without activity evidence.
+    active: bool | None = None
 
 
 T = TypeVar("T")
@@ -169,13 +171,15 @@ def _validate(snapshot: AssemblySnapshot) -> None:
         _source(component.source)
         if component.source != snapshot.source:
             raise SnapshotError("stale component")
-        if type(component.state) is not ComponentState or component.state is not ComponentState.FREE:
-            raise SnapshotError("component is not explicitly free")
+        if type(component.state) is not ComponentState:
+            raise SnapshotError("invalid component state")
         _transform(component.transform)
     mate_ids: set[str] = set()
     for mate in snapshot.mates:
         if type(mate) is not NativeMate or not _text(mate.mate_id) or not _text(mate.kind):
             raise SnapshotError("invalid native mate")
+        if mate.active is not None and type(mate.active) is not bool:
+            raise SnapshotError("invalid native mate activity")
         _source(mate.source)
         if mate.source != snapshot.source or mate.mate_id in mate_ids:
             raise SnapshotError("stale or duplicate native mate")
@@ -184,9 +188,6 @@ def _validate(snapshot: AssemblySnapshot) -> None:
                 or any(not _text(x) or x not in ids for x in mate.occurrence_ids)
                 or len(set(mate.occurrence_ids)) != len(mate.occurrence_ids)):
             raise SnapshotError("ambiguous native mate references")
-    # No interpretation of native mate semantics or intended abstract joints.
-    if snapshot.mates:
-        raise SnapshotError("native mates prevent a free-motion baseline")
 
 
 def capture_snapshot(reader: AssemblyReader, expected_source: SourceRevision, *,
@@ -214,6 +215,16 @@ def _moving(snapshot: AssemblySnapshot, moving: object) -> None:
             or len(set(moving)) != len(moving)
             or not set(moving) <= {c.occurrence_id for c in snapshot.components}):
         raise SnapshotError("invalid or ambiguous motion selection")
+    selected = set(moving)
+    if any(c.state is not ComponentState.FREE for c in snapshot.components
+           if c.occurrence_id in selected):
+        raise SnapshotError("selected component is not explicitly free")
+    # Activity and exhaustive occurrence references are evidence, not mate solving.
+    for mate in snapshot.mates:
+        if mate.active is None:
+            raise SnapshotError("unknown native mate activity")
+        if selected.intersection(mate.occurrence_ids):
+            raise SnapshotError("native mate touches motion selection")
 
 
 def _digest(snapshot: AssemblySnapshot, moving: tuple[str, ...]) -> str:
