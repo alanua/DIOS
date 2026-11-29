@@ -4,50 +4,55 @@ import hashlib
 import importlib.util
 import unittest
 
-from dios.pdf_observations import (
-    PdfObservationError,
-    PdfObservationFailureCode,
-    PdfObservationLimits,
-    observe_pdf,
-)
+from dios.pdf_observations import PdfObservationError, PdfObservationFailureCode, PdfObservationLimits, observe_pdf
 
 
 HAS_FITZ = importlib.util.find_spec("fitz") is not None
 
 
-@unittest.skipUnless(HAS_FITZ, "install the 'pdf' optional dependency")
+@unittest.skipUnless(HAS_FITZ, "install the 'pdf' optional dependency (real-parser test gate)")
 class PdfParserObservationTests(unittest.TestCase):
     @staticmethod
-    def synthetic_pdf(*, pages: int = 1, curve: bool = False) -> bytes:
+    def synthetic_pdf(*, pages: int = 1, curve: bool = False, rectangle: bool = False, rotation: int = 0) -> bytes:
         import fitz
 
         document = fitz.open()
         for index in range(pages):
             page = document.new_page(width=300, height=200)
+            page.set_rotation(rotation)
             page.insert_text((40, 60), f"Synthetic page {index + 1}")
             shape = page.new_shape()
             shape.draw_line((20, 100), (180, 125))
             if curve:
                 shape.draw_bezier((20, 150), (60, 120), (100, 180), (160, 150))
+            if rectangle:
+                shape.draw_rect((200, 100, 250, 150))
             shape.finish(color=(0, 0, 0))
             shape.commit()
         result = document.tobytes(garbage=4, deflate=True)
         document.close()
         return result
 
-    def test_extracts_real_vector_line_and_positioned_text_stably(self) -> None:
-        content = self.synthetic_pdf()
+    def test_real_parser_preserves_path_items_without_operator_count_claim(self) -> None:
+        content = self.synthetic_pdf(curve=True, rectangle=True, rotation=90)
         first = observe_pdf(content, source_artifact_id="synthetic-pdf", artifact_revision_id="rev-a")
         second = observe_pdf(content, source_artifact_id="synthetic-pdf", artifact_revision_id="rev-a")
 
         self.assertEqual(first.content_sha256, hashlib.sha256(content).hexdigest())
         self.assertEqual(first, second)
+        self.assertEqual(first.omission_receipts, ())
+        self.assertEqual(first.pages[0].rotation_degrees, 90)
+        self.assertEqual(first.pages[0].media_box.x1, 300.0)
+        self.assertEqual(first.pages[0].crop_box.y1, 200.0)
         text = [item for item in first.observations if item.observation_type == "PDF_POSITIONED_TEXT"]
-        lines = [item for item in first.observations if item.observation_type == "PDF_VECTOR_LINE"]
+        vectors = [item for item in first.observations if item.observation_type == "PDF_VECTOR_PATH_ITEM"]
         self.assertEqual([item.value for item in text], ["Synthetic page 1"])
-        self.assertEqual(len(lines), 1)
-        self.assertEqual(lines[0].value, {"start": (20.0, 100.0), "end": (180.0, 125.0)})
-        self.assertEqual(lines[0].bounding_box.x0, 20.0)
+        # Parser actions are preserved, but their number is deliberately not
+        # asserted as a PDF content-stream or technical-object count.
+        self.assertTrue(vectors)
+        self.assertIn("l", {item.value["parser_operator"] for item in vectors})
+        self.assertTrue(all(item.source_id for item in first.observations))
+        self.assertEqual(len({item.source_id for item in first.observations}), len(first.observations))
         self.assertTrue(all(item.data_class == "UNKNOWN" for item in first.observations))
         self.assertTrue(all(item.verification_status == "NEEDS_REVIEW" for item in first.observations))
 
@@ -68,22 +73,18 @@ class PdfParserObservationTests(unittest.TestCase):
                 observe_pdf(content, source_artifact_id="synthetic", artifact_revision_id="rev-a", limits=limits)
             self.assertEqual(caught.exception.code, code)
 
-    def test_unsupported_curve_fails_closed(self) -> None:
-        with self.assertRaises(PdfObservationError) as caught:
-            observe_pdf(self.synthetic_pdf(curve=True), source_artifact_id="synthetic", artifact_revision_id="rev-a")
-        self.assertEqual(caught.exception.code, PdfObservationFailureCode.UNSUPPORTED_GEOMETRY)
-
 
 class PdfAdapterDependencyTests(unittest.TestCase):
     def test_invalid_limits_are_typed_before_parser_load(self) -> None:
         with self.assertRaises(PdfObservationError) as caught:
-            observe_pdf(
-                b"",
-                source_artifact_id="synthetic",
-                artifact_revision_id="rev-a",
-                limits=PdfObservationLimits(max_pages=0),
-            )
+            observe_pdf(b"", source_artifact_id="synthetic", artifact_revision_id="rev-a", limits=PdfObservationLimits(max_pages=0))
         self.assertEqual(caught.exception.code, PdfObservationFailureCode.INVALID_CONFIGURATION)
+
+    def test_empty_source_ids_fail_before_parser_load(self) -> None:
+        for artifact, revision in (("", "rev-a"), ("synthetic", "  ")):
+            with self.subTest(artifact=artifact, revision=revision), self.assertRaises(PdfObservationError) as caught:
+                observe_pdf(b"", source_artifact_id=artifact, artifact_revision_id=revision)
+            self.assertEqual(caught.exception.code, PdfObservationFailureCode.INVALID_SOURCE_ID)
 
     @unittest.skipIf(HAS_FITZ, "parser is installed")
     def test_missing_optional_parser_is_typed(self) -> None:

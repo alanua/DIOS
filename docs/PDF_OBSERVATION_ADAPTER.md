@@ -5,40 +5,52 @@ observations. Install it with `pip install -e '.[pdf]'`. PyMuPDF is the sole par
 dependency and is constrained to `>=1.24.0,<1.27.0`; importing `dios` does not import
 or require it.
 
-Every result retains the SHA-256 of the exact byte string, caller-supplied source
-artifact and revision identifiers, a one-based page number, and a page-space bounding
-box. Every interpretation is explicitly `data_class=UNKNOWN` and
+Every batch retains the SHA-256 of the exact bytes and nonempty caller-supplied
+artifact and revision IDs. Each observation has a deterministic, nonempty source ID.
+Bounded per-page metadata records the one-based page number, normalized rotation
+(0/90/180/270), media box, and crop box. Coordinates are finite, ordered page-space
+points. Every interpretation remains `data_class=UNKNOWN` and
 `verification_status=NEEDS_REVIEW`.
 
-## Geometry support matrix
+## Geometry support and provenance
 
-| PDF content | Behavior | Provenance |
-| --- | --- | --- |
-| Positioned text spans | Supported | Page and span bounding box |
-| Straight stroked line segments | Supported | Page, endpoints, and bounding box |
-| Bézier curves | Unsupported; typed failure by default | Page and operator in error |
-| Rectangle/quad operators | Unsupported; typed failure by default | Page and operator in error |
-| Filled paths | Unsupported; typed failure by default | Page in error |
-| Raster images, clipping paths, shadings, patterns, annotations | Not extracted | None |
-| Encrypted/password-protected documents | Unsupported; typed failure | None |
+Positioned text spans retain their page and span box. Every vector path item reported
+by PyMuPDF is retained as `PDF_VECTOR_PATH_ITEM`, including its parser operator label,
+immutable operands, page/path/item indexes, path box, close-path flag, stroke/fill
+colors, and stroke width. Curves, rectangles/quads, fills, and straight segments are
+therefore observations rather than promoted technical objects.
 
-Unsupported path operators fail the entire read by default so partial geometry is not
-mistaken for complete geometry. Setting `reject_unsupported_geometry=False` permits a
-lossy text/line-only read, but does not produce records for omitted operations.
+A PyMuPDF drawing item is a parser-normalized path action. It is **not** guaranteed to
+map one-to-one to a raw PDF content-stream operator, drawing object, component, or
+quantity. Neither tests nor consumers may use action counts as technical instance
+counts or as evidence of source authority.
+
+If a future/parser-specific operand cannot be represented, the default behavior fails
+the whole read with `PDF_UNSUPPORTED_GEOMETRY`. When
+`reject_unsupported_geometry=False` explicitly requests a lossy read, the item is not
+silently dropped: a deterministic omission receipt retains its source ID, page,
+path/item indexes, parser operator, and reason. No partial batch is returned on any
+other failure.
+
+Raster images, clipping paths, shadings, patterns, and annotations are outside this
+adapter's observation contract; their absence is not a statement that the PDF lacks
+them. Encrypted/password-protected documents fail closed.
 
 ## Coordinate and semantic limitations
 
 Coordinates are PyMuPDF-normalized PDF page-space points: origin at the top-left,
-positive x to the right, and positive y downwards. Page rotation/crop normalization
-is parser-defined. Stroke width, joins, caps, clipping, layers, rendering order, font
-semantics, and transformations are not reconstructed as engineering geometry.
+positive x rightwards and positive y downwards. Media/crop metadata makes parser
+rotation and crop normalization explicit. Stroke joins, caps, layers, rendering order,
+font semantics, and transformations are not reconstructed as engineering geometry.
 
 The adapter does not infer drawing scale, physical units, source authority, revision
 authority, quantities, object identity, completeness, or engineering interpretation.
-Budgets bound input bytes, pages, and emitted records. A budget breach, malformed PDF,
-encrypted PDF, missing parser, or unsupported geometry produces a typed
-`PdfObservationError`; no partial batch is returned.
+Budgets bound input bytes, pages, and emitted observations. A malformed PDF, budget
+breach, empty source identifier, missing parser, encrypted document, or unsupported
+operand produces a typed `PdfObservationError`.
 
-Tests generate PDFs entirely in memory with PyMuPDF. They contain only synthetic text
-and geometry and assert real parser extraction, repeatable hashes/boxes, and fail-closed
-bad-document, budget, and unsupported-geometry behavior.
+The real-parser test gate is explicit: parser regressions run only when the `pdf`
+optional dependency is installed, and otherwise skip with an installation message.
+Fixtures are generated entirely in memory and contain public-safe synthetic text and
+geometry only. Tests verify stable hashes, provenance, page metadata, and fail-closed
+behavior without asserting a one-to-one PDF-operator or technical-instance count.
