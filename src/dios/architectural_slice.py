@@ -30,6 +30,7 @@ class SliceFailureReason(StrEnum):
     INVALID_SCALE_CONTROL = "INVALID_SCALE_CONTROL"
     DUPLICATE_IDENTITY_CONFLICT = "DUPLICATE_IDENTITY_CONFLICT"
     STRUCTURAL_GEOMETRY_CONFLICT = "STRUCTURAL_GEOMETRY_CONFLICT"
+    SOURCE_IDENTITY_CONFLICT = "SOURCE_IDENTITY_CONFLICT"
 
 
 class SliceStatus(StrEnum):
@@ -51,6 +52,8 @@ class EvidenceLocation:
 @dataclass(frozen=True)
 class RevisionMember:
     technical_source_revision_id: str
+    document_id: str
+    revision: str
     content_hash: str
     current_content_hash: str
 
@@ -85,11 +88,11 @@ class Measurement:
     measurement_id: str
     technical_entity_id: str
     kind: str
-    value: Decimal
     unit: str
     method_id: str
     formula: str
     evidence_refs: tuple[str, ...]
+    geometry: Mapping[str, Any]
 
 
 @dataclass(frozen=True)
@@ -191,6 +194,80 @@ def _deduplicated_reasons(
     return tuple(sorted(set(reasons), key=lambda reason: reason.value))
 
 
+def _point(value: Any) -> tuple[Decimal, Decimal]:
+    if not isinstance(value, list) or len(value) != 2:
+        raise ValueError("a geometry point must contain exactly two coordinates")
+    return (_decimal(value[0]), _decimal(value[1]))
+
+
+def _points(value: Any, minimum: int) -> tuple[tuple[Decimal, Decimal], ...]:
+    if not isinstance(value, list):
+        raise ValueError("geometry points must be a list")
+    points = tuple(_point(item) for item in value)
+    if len(points) < minimum:
+        raise ValueError("geometry has too few points")
+    return points
+
+
+def _polygon_area(points: tuple[tuple[Decimal, Decimal], ...]) -> Decimal:
+    if len(set(points)) < 3:
+        raise ValueError("polygon must have at least three distinct points")
+    twice_area = sum(
+        (x1 * y2) - (x2 * y1)
+        for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1])
+    )
+    area = abs(twice_area) / Decimal(2)
+    if area == 0:
+        raise ValueError("polygon area must be positive")
+    return area
+
+
+def _polyline_length(points: tuple[tuple[Decimal, Decimal], ...]) -> Decimal:
+    length = Decimal(0)
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        squared = ((x2 - x1) ** 2) + ((y2 - y1) ** 2)
+        if squared == 0:
+            raise ValueError("polyline segments must be positive")
+        length += squared.sqrt()
+    return length
+
+
+def _calculated_value(measurement: Measurement, scale: ScaleControl) -> Decimal:
+    """Calculate an SI quantity solely from drawing geometry and verified scale."""
+
+    if scale.factor is None or scale.drawing_unit != "mm" or scale.real_unit != "mm":
+        raise ValueError("only verified millimetre controls are supported")
+    geometry = measurement.geometry
+    if not isinstance(geometry, Mapping) or geometry.get("coordinate_unit") != "mm":
+        raise ValueError("geometry must use drawing millimetres")
+
+    if (
+        measurement.kind == "AREA"
+        and measurement.unit == "m2"
+        and measurement.method_id == "method:polygon-area:v1"
+    ):
+        drawing_area = _polygon_area(_points(geometry.get("points"), 3))
+        return drawing_area * (scale.factor ** 2) / Decimal(1_000_000)
+    if (
+        measurement.kind == "LENGTH"
+        and measurement.unit == "m"
+        and measurement.method_id == "method:wall-axis:v1"
+    ):
+        drawing_length = _polyline_length(_points(geometry.get("points"), 2))
+        return drawing_length * scale.factor / Decimal(1_000)
+    if (
+        measurement.kind == "AREA"
+        and measurement.unit == "m2"
+        and measurement.method_id == "method:opening-area:v1"
+    ):
+        width = _decimal(geometry.get("width"))
+        height = _decimal(geometry.get("height"))
+        if width <= 0 or height <= 0:
+            raise ValueError("opening dimensions must be positive")
+        return width * height * (scale.factor ** 2) / Decimal(1_000_000)
+    raise ValueError("measurement kind, unit, and method do not form a supported calculation")
+
+
 def evaluate_architectural_slice(packet: Mapping[str, Any]) -> ArchitecturalSliceResult:
     """Evaluate registered values without mutating the input or external state.
 
@@ -207,6 +284,8 @@ def evaluate_architectural_slice(packet: Mapping[str, Any]) -> ArchitecturalSlic
         members = tuple(
             RevisionMember(
                 technical_source_revision_id=str(member["technical_source_revision_id"]),
+                document_id=str(member["document_id"]),
+                revision=str(member["revision"]),
                 content_hash=str(member["content_hash"]),
                 current_content_hash=str(member["current_content_hash"]),
             )
@@ -216,6 +295,9 @@ def evaluate_architectural_slice(packet: Mapping[str, Any]) -> ArchitecturalSlic
             raise ValueError("revision set must have members")
         if any(member.content_hash != member.current_content_hash for member in members):
             reasons.append(SliceFailureReason.STALE_REVISION)
+        revision_sources = {(member.document_id, member.revision) for member in members}
+        if len(revision_sources) != len(members):
+            raise ValueError("revision members must identify independent sources")
 
         evidence = tuple(
             EvidenceLocation(
@@ -232,8 +314,14 @@ def evaluate_architectural_slice(packet: Mapping[str, Any]) -> ArchitecturalSlic
             for item in packet["evidence_locations"]
         )
         evidence_ids = {item.evidence_id for item in evidence}
+        evidence_by_id = {item.evidence_id: item for item in evidence}
         if len(evidence_ids) != len(evidence) or any(item.source.validate() for item in evidence):
             raise ValueError("invalid or duplicate evidence")
+        if any(
+            (item.source.document_id, item.source.revision) not in revision_sources
+            for item in evidence
+        ):
+            reasons.append(SliceFailureReason.REVISION_MISMATCH)
 
         scale_data = packet["scale_control"]
         scale = ScaleControl(
@@ -253,7 +341,8 @@ def evaluate_architectural_slice(packet: Mapping[str, Any]) -> ArchitecturalSlic
         elif (
             scale.factor is None
             or scale.factor <= 0
-            or scale.drawing_unit != scale.real_unit
+            or scale.drawing_unit != "mm"
+            or scale.real_unit != "mm"
             or not scale.evidence_refs
         ):
             reasons.append(SliceFailureReason.INVALID_SCALE_CONTROL)
@@ -289,11 +378,11 @@ def evaluate_architectural_slice(packet: Mapping[str, Any]) -> ArchitecturalSlic
                 measurement_id=str(item["measurement_id"]),
                 technical_entity_id=str(item["technical_entity_id"]),
                 kind=str(item["kind"]),
-                value=_decimal(item["value"]),
                 unit=str(item["unit"]),
                 method_id=str(item["method_id"]),
                 formula=str(item["formula"]),
                 evidence_refs=_strings(item["evidence_refs"]),
+                geometry=item["geometry"],
             )
             for item in packet["measurements"]
         )
@@ -333,26 +422,37 @@ def evaluate_architectural_slice(packet: Mapping[str, Any]) -> ArchitecturalSlic
                 reasons.append(SliceFailureReason.MISSING_EVIDENCE)
             elif abs(check.architectural_offset_mm - check.structural_offset_mm) > check.tolerance_mm:
                 reasons.append(SliceFailureReason.STRUCTURAL_GEOMETRY_CONFLICT)
+            elif (
+                evidence_by_id[check.architectural_evidence_ref].source.document_id
+                == evidence_by_id[check.structural_evidence_ref].source.document_id
+            ):
+                reasons.append(SliceFailureReason.SOURCE_IDENTITY_CONFLICT)
     except (KeyError, TypeError, ValueError):
         reasons.append(SliceFailureReason.INVALID_INPUT)
 
     failure_reasons = _deduplicated_reasons(reasons)
     quantities: tuple[ProvisionalQuantity, ...] = ()
     if not failure_reasons:
-        quantities = tuple(
-            ProvisionalQuantity(
-                quantity_id=f"quantity:{measurement.measurement_id}",
-                technical_entity_id=measurement.technical_entity_id,
-                measurement_id=measurement.measurement_id,
-                kind=measurement.kind,
-                value=measurement.value,
-                unit=measurement.unit,
-                data_class=DataClass.CALCULATED,
-                verification_status=VerificationStatus.NEEDS_REVIEW,
-                evidence_refs=measurement.evidence_refs,
+        try:
+            quantities = tuple(
+                ProvisionalQuantity(
+                    quantity_id=f"quantity:{measurement.measurement_id}",
+                    technical_entity_id=measurement.technical_entity_id,
+                    measurement_id=measurement.measurement_id,
+                    kind=measurement.kind,
+                    value=_calculated_value(measurement, scale),
+                    unit=measurement.unit,
+                    data_class=DataClass.CALCULATED,
+                    verification_status=VerificationStatus.NEEDS_REVIEW,
+                    evidence_refs=measurement.evidence_refs,
+                )
+                for measurement in sorted(measurements, key=lambda item: item.measurement_id)
             )
-            for measurement in sorted(measurements, key=lambda item: item.measurement_id)
-        )
+        except (InvalidOperation, TypeError, ValueError):
+            failure_reasons = _deduplicated_reasons(
+                (*failure_reasons, SliceFailureReason.INVALID_INPUT)
+            )
+            quantities = ()
 
     receipt_payload = {
         "input_hash": _canonical_hash(packet),

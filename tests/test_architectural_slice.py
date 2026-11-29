@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
+from decimal import Decimal
 import json
 from pathlib import Path
 import sys
@@ -44,7 +45,7 @@ class ArchitecturalSliceTests(unittest.TestCase):
         self.assertEqual(first.deterministic_receipt, second.deterministic_receipt)
         self.assertEqual(
             first.deterministic_receipt,
-            "b176db9ffbb72fb3a185aebc8ebfb9ca9f7a721ad27b64b998c9ec50198cd2e2",
+            "6e979abbfab2dcf7951e62ca99e4d8660a005986f8c4c4794529e92af2ed7080",
         )
         self.assertEqual(len(first.quantities), 3)
         self.assertTrue(first.review_only)
@@ -52,6 +53,20 @@ class ArchitecturalSliceTests(unittest.TestCase):
             all(q.verification_status is VerificationStatus.NEEDS_REVIEW for q in first.quantities)
         )
         self.assertTrue(all(q.authority is OutputAuthority.REFERENCE_ONLY for q in first.quantities))
+
+    def test_quantities_are_calculated_from_geometry_and_verified_scale(self) -> None:
+        result = evaluate_architectural_slice(fixture())
+        values = {quantity.measurement_id: quantity.value for quantity in result.quantities}
+        self.assertEqual(values["measurement:room-01-area"], Decimal("20"))
+        self.assertEqual(values["measurement:wall-01-length"], Decimal("5"))
+        self.assertEqual(values["measurement:opening-01-area"], Decimal("1.89"))
+
+    def test_claimed_measurement_value_cannot_control_calculation(self) -> None:
+        packet = fixture()
+        packet["measurements"][0]["value"] = "999999"
+        result = evaluate_architectural_slice(packet)
+        room = next(q for q in result.quantities if q.measurement_id == "measurement:room-01-area")
+        self.assertEqual(room.value, Decimal("20"))
 
     def test_physical_entity_identity_deduplicates_views_and_excludes_legend(self) -> None:
         result = evaluate_architectural_slice(fixture())
@@ -95,6 +110,11 @@ class ArchitecturalSliceTests(unittest.TestCase):
         packet["measurements"][0]["revision_set_id"] = "revset:other"
         self.assert_blocked(packet, SliceFailureReason.REVISION_MISMATCH)
 
+    def test_evidence_must_resolve_to_an_exact_pinned_source_revision(self) -> None:
+        packet = fixture()
+        packet["evidence_locations"][0]["revision"] = "R2"
+        self.assert_blocked(packet, SliceFailureReason.REVISION_MISMATCH)
+
     def test_stale_registered_revision_fails_closed(self) -> None:
         packet = fixture()
         packet["revision_set"]["members"][0]["current_content_hash"] = "c" * 64
@@ -109,6 +129,30 @@ class ArchitecturalSliceTests(unittest.TestCase):
         packet = fixture()
         packet["structural_cross_checks"][0]["structural_offset_mm"] = "85"
         self.assert_blocked(packet, SliceFailureReason.STRUCTURAL_GEOMETRY_CONFLICT)
+
+    def test_structural_cross_check_requires_independent_source_identity(self) -> None:
+        packet = fixture()
+        structural = next(
+            evidence for evidence in packet["evidence_locations"]
+            if evidence["evidence_id"] == "ev:struct-grid"
+        )
+        structural["document_id"] = "synthetic-architectural"
+        self.assert_blocked(packet, SliceFailureReason.SOURCE_IDENTITY_CONFLICT)
+
+    def test_degenerate_polygon_fails_closed(self) -> None:
+        packet = fixture()
+        packet["measurements"][0]["geometry"]["points"] = [[0, 0], [1, 1], [2, 2]]
+        self.assert_blocked(packet, SliceFailureReason.INVALID_INPUT)
+
+    def test_zero_length_wall_segment_fails_closed(self) -> None:
+        packet = fixture()
+        packet["measurements"][1]["geometry"]["points"] = [[0, 0], [0, 0]]
+        self.assert_blocked(packet, SliceFailureReason.INVALID_INPUT)
+
+    def test_non_positive_opening_dimension_fails_closed(self) -> None:
+        packet = fixture()
+        packet["measurements"][2]["geometry"]["height"] = "0"
+        self.assert_blocked(packet, SliceFailureReason.INVALID_INPUT)
 
     def test_malformed_input_returns_typed_failure_instead_of_raising(self) -> None:
         packet = fixture()
