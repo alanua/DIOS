@@ -5,14 +5,16 @@ Status: `SYNTHETIC / REVIEW-ONLY / REFERENCE-ONLY`
 This bounded implementation exercises the first post-freeze DIOS vertical slice:
 architectural room, wall, and opening measurement with a structural geometry
 cross-check. It consumes immutable record values representing already-registered
-technical source revisions. It does not ingest drawings, call CAD/BIM applications,
+technical source revisions and explicit drawing-space geometry. It does not ingest
+drawings, call CAD/BIM applications,
 persist records, grant authority, or mutate project state.
 
 ## Evaluation contract
 
 `evaluate_architectural_slice(packet)` checks, in one deterministic pass:
 
-1. every pinned revision hash still matches the registered current hash;
+1. every pinned revision hash still matches the registered current hash, and each
+   evidence document/revision pair resolves to exactly one pinned source revision;
 2. every measurement names the one exact revision set;
 3. a verified, positive control dimension has same-unit drawing and real values and
    registered evidence;
@@ -20,7 +22,16 @@ persist records, grant authority, or mutate project state.
    resolves to registered evidence locations;
 5. installed representations are deduplicated by `technical_entity_id`, while legend
    samples are excluded and unresolved physical identity blocks use;
-6. architectural and structural offsets agree within an explicit tolerance.
+6. architectural and structural offsets agree within an explicit tolerance, and
+   their evidence identifies independent architectural and structural documents;
+7. room polygons have positive shoelace area, wall axes have only positive-length
+   segments, and opening width and height are positive drawing dimensions.
+
+After all gates pass, the evaluator applies the verified control-dimension factor to
+the drawing geometry using `Decimal` arithmetic. Polygon square millimetres are
+scaled and converted to square metres, polyline millimetres are scaled and converted
+to metres, and opening width times height is scaled and converted to square metres.
+No caller-supplied measurement value is accepted or passed through.
 
 Failures return a `BLOCKED` result with stable `SliceFailureReason` values and no
 quantities. Malformed packets fail closed as `INVALID_INPUT` rather than partially
@@ -42,11 +53,13 @@ output authority. Replaying the same packet produces the same receipt.
 
 `fixtures/synthetic/architectural_slice_v01.json` is the single positive fixture for
 this slice. It is public-safe and fully synthetic. It contains two pinned source
-revisions, exact evidence locators, a control dimension, duplicate plan/section or
-elevation representations, a non-instance legend sample, three measurements, and one
-within-tolerance architectural/structural comparison.
+revisions, exact evidence locators, a control dimension, explicit polygon, polyline,
+and opening geometry, duplicate plan/section or elevation representations, a
+non-instance legend sample, three measurements, and one within-tolerance
+architectural/structural comparison.
 
 Negative tests derive independent in-memory variants from that positive fixture.
 They cover unverified, conflicting, and incomplete scale control; missing evidence;
 revision mixing and stale revisions; ambiguous physical identity; structural
-conflict; and malformed input. No negative fixture files or non-public data are used.
+conflict and non-independent source identity; and malformed or degenerate geometry.
+No negative fixture files or non-public data are used.
