@@ -1,0 +1,31 @@
+{
+  "fixture_version": "pdf-evidence-bindings-v01",
+  "privacy_class": "PUBLIC_SAFE_SYNTHETIC_ONLY",
+  "source": {
+    "source_artifact_id": "synthetic",
+    "artifact_revision_id": "rev-1",
+    "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "accepted_mapping": {
+    "mapping_id": "review-map-1",
+    "observation_source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:p1:path:0:item:0",
+    "page_number": 1,
+    "parser_operator": "l",
+    "reviewed_by_operator_id": "synthetic-reviewer-7",
+    "claim_kind": "OBSERVATION",
+    "coordinate_transform": {
+      "from_coordinate_system": "PDF_PAGE_SPACE_POINTS_TOP_LEFT",
+      "to_coordinate_system": "REVIEW_SPACE",
+      "affine": [1, 0, 0, 1, 0, 0]
+    },
+    "expected_status": "REVIEW_ONLY"
+  },
+  "rejected_examples": [
+    {"mutation": "content_sha256 differs", "reason": "PDF_EVIDENCE_STALE_CONTENT_HASH"},
+    {"mutation": "artifact_revision_id absent", "reason": "PDF_EVIDENCE_AMBIGUOUS_REVISION"},
+    {"mutation": "coordinate_transform absent", "reason": "PDF_EVIDENCE_MISSING_COORDINATE_TRANSFORM"},
+    {"mutation": "raster presence selected", "reason": "PDF_EVIDENCE_RASTER_PROMOTION_FORBIDDEN"},
+    {"mutation": "omitted parser geometry selected", "reason": "PDF_EVIDENCE_UNSUPPORTED_GEOMETRY"},
+    {"mutation": "claim_kind is TECHNICAL_COUNT", "reason": "PDF_EVIDENCE_TECHNICAL_COUNT_INFERENCE_FORBIDDEN"}
+  ]
+}
