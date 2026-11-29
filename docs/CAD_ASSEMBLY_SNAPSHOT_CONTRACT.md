@@ -16,10 +16,20 @@ are fully traversed for an accepted snapshot. Default bounds are 1000 pages and
 
 Component IDs identify assembly occurrences, including nested instances; native
 part IDs may repeat across distinct occurrences. Adapters must flatten the entire
-assembly and resolve native mate references to those occurrence IDs. Missing,
-ambiguous, unresolved, suppressed, fixed, constrained, and unknown states cannot
-establish this conservative baseline. Every component must be explicitly FREE.
-Even one explicit native mate blocks the baseline; its type is not interpreted.
+assembly and resolve native mate references to those occurrence IDs. Structural capture preserves every typed component state, including fixed,
+constrained, suppressed, unresolved, and unknown occurrences, as evidence. All
+occurrences still require valid identity, exact revision, and rigid transforms.
+Only the selected moving occurrences must be explicitly FREE; selecting any other
+state blocks the entire receipt. Static evidence never establishes dynamic freedom.
+
+Native mates require exhaustive, unambiguous occurrence references, including all
+nested or indirect participants. Adapters must not omit dependencies or replace
+unresolved references with a partial list. `NativeMate.active` is an explicit
+boolean activity observation; its default `None` means unknown. Unknown activity
+anywhere blocks a receipt. Any mate touching a selected mover blocks, even when
+reported inactive. A mate may remain only when activity is known and its complete
+references explicitly establish independence from the selection. Mate kind is
+not interpreted, and this gate neither solves mates nor infers dynamic freedom.
 Intended abstract joints are separate design intent and cannot substitute for
 native mate evidence or establish that the assembly is unconstrained.
 
@@ -31,8 +41,8 @@ Adapters must normalize provider units and coordinate conventions before capture
 
 `capture_snapshot(reader, expected_source)` checks the caller's exact source
 revision before enumeration, on every page and record, and after enumeration.
-`establish_motion_baseline` additionally requires a nonempty, unique tuple of
-existing moving occurrence IDs and returns a `VerifiedBaselineReceipt` containing
+`establish_motion_baseline` additionally validates motion eligibility and requires
+a nonempty, unique tuple of existing moving occurrence IDs and returns a `VerifiedBaselineReceipt` containing
 full evidence, selection, contract version, and SHA-256 digest. Any failure raises
 `SnapshotError` and returns no receipt. Reader exceptions likewise propagate
 without granting a baseline. Transport timeouts must be enforced by adapters.
@@ -58,7 +68,8 @@ receipts. They prove only the source-level gate under the reader contract.
 Native integration is **NOT VERIFIED**. Before motion execution, an independently
 validated adapter must prove exhaustive nested occurrence/mate enumeration,
 revision consistency, actual freedom/grounding semantics, unit/frame conversion,
-and atomic revision binding. This receipt does not prove collision clearance,
+and atomic revision/session binding. Revision/session atomicity is **NOT VERIFIED**. This receipt does not prove collision clearance,
 kinematic feasibility, continuous-path safety, or authorization to execute motion.
+Swept collisions are **NOT VERIFIED**.
 Separate private collision evidence covers only sampled frames; no broader claim
 is made here. No user CAD files or private workstation data are needed or read.

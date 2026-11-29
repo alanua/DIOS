@@ -41,6 +41,46 @@ class SnapshotTests(unittest.TestCase):
                          receipt.snapshot)
         self.assertEqual(len(receipt.evidence_digest), 64)
 
+    def static_reader(self):
+        reader = Reader()
+        base = replace(COMPONENT, occurrence_id="base", state=ComponentState.FIXED)
+        support = replace(COMPONENT, occurrence_id="support", state=ComponentState.CONSTRAINED)
+        reader.components[None] = Page(SOURCE, (base, support, COMPONENT), 3)
+        return reader
+
+    def test_fixed_structure_and_independent_free_mover(self):
+        reader = self.static_reader()
+        mate = NativeMate("static", ("base", "support"), "fixed", SOURCE, active=True)
+        reader.mates[None] = Page(SOURCE, (mate,), 1)
+        receipt = establish_motion_baseline(reader, SOURCE, ("occ-1",))
+        self.assertEqual(len(receipt.snapshot.components), 3)
+        self.assertEqual(receipt.snapshot.mates, (mate,))
+        self.assertEqual(verify_baseline_receipt(receipt, reader, SOURCE, ("occ-1",)),
+                         receipt.snapshot)
+        for selection in (("base",), ("support",), ("occ-1", "base")):
+            with self.subTest(selection=selection), self.assertRaises(SnapshotError):
+                establish_motion_baseline(reader, SOURCE, selection)
+
+    def test_mate_selection_activity_and_reference_evidence(self):
+        mate = NativeMate("mate", ("base", "support"), "fixed", SOURCE, active=True)
+        for changes in ({"active": None}, {"active": "active"}, {"active": 1},
+                        {"occurrence_ids": ("occ-1", "base")},
+                        {"occurrence_ids": ("occ-1",), "active": False},
+                        {"occurrence_ids": ()}, {"occurrence_ids": ("missing",)},
+                        {"occurrence_ids": ("base", "base")},
+                        {"source": replace(SOURCE, revision="old")}):
+            with self.subTest(changes=changes):
+                reader = self.static_reader()
+                reader.mates[None] = Page(SOURCE, (replace(mate, **changes),), 1)
+                with self.assertRaises(SnapshotError):
+                    establish_motion_baseline(reader, SOURCE, ("occ-1",))
+
+    def test_structural_capture_preserves_nonmoving_states(self):
+        for state in ComponentState:
+            reader = Reader()
+            reader.components[None] = Page(SOURCE, (replace(COMPONENT, state=state),), 1)
+            self.assertEqual(capture_snapshot(reader, SOURCE).components[0].state, state)
+
     def test_component_pagination_and_shared_native_part(self):
         reader = Reader()
         other = replace(COMPONENT, occurrence_id="occ-2")
@@ -55,7 +95,7 @@ class SnapshotTests(unittest.TestCase):
         reader.mates = {None: Page(SOURCE, (mate,), 2, "next"),
                         "next": Page(SOURCE, (replace(mate, mate_id="m2"),), 2)}
         with self.assertRaises(SnapshotError):
-            capture_snapshot(reader, SOURCE)
+            establish_motion_baseline(reader, SOURCE, ("occ-1",))
         self.assertIn(("mates", "next"), reader.calls)
 
     def test_all_nonfree_and_unknown_states(self):
@@ -63,7 +103,10 @@ class SnapshotTests(unittest.TestCase):
             if state is ComponentState.FREE:
                 continue
             with self.subTest(state=state):
-                self.assert_component_rejected(replace(COMPONENT, state=state))
+                reader = Reader()
+                reader.components[None] = Page(SOURCE, (replace(COMPONENT, state=state),), 1)
+                with self.assertRaises(SnapshotError):
+                    establish_motion_baseline(reader, SOURCE, ("occ-1",))
 
     def assert_component_rejected(self, component):
         reader = Reader()
