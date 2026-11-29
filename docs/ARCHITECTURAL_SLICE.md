@@ -1,0 +1,52 @@
+# Architectural evidence slice v0.1
+
+Status: `SYNTHETIC / REVIEW-ONLY / REFERENCE-ONLY`
+
+This bounded implementation exercises the first post-freeze DIOS vertical slice:
+architectural room, wall, and opening measurement with a structural geometry
+cross-check. It consumes immutable record values representing already-registered
+technical source revisions. It does not ingest drawings, call CAD/BIM applications,
+persist records, grant authority, or mutate project state.
+
+## Evaluation contract
+
+`evaluate_architectural_slice(packet)` checks, in one deterministic pass:
+
+1. every pinned revision hash still matches the registered current hash;
+2. every measurement names the one exact revision set;
+3. a verified, positive control dimension has same-unit drawing and real values and
+   registered evidence;
+4. each representation, measurement, scale control, and structural cross-check
+   resolves to registered evidence locations;
+5. installed representations are deduplicated by `technical_entity_id`, while legend
+   samples are excluded and unresolved physical identity blocks use;
+6. architectural and structural offsets agree within an explicit tolerance.
+
+Failures return a `BLOCKED` result with stable `SliceFailureReason` values and no
+quantities. Malformed packets fail closed as `INVALID_INPUT` rather than partially
+evaluating.
+
+## Output and authority
+
+A successful result is `REVIEW_READY`, never approved. Its calculated quantities use
+the frozen `DataClass.CALCULATED` and `VerificationStatus.NEEDS_REVIEW` values. Both
+the result and every quantity are frozen values, and `to_reference_dict()` returns a
+recursively immutable reference view. All output authority is permanently
+`REFERENCE_ONLY`; this module exposes no authority-promotion operation.
+
+The SHA-256 deterministic receipt covers a canonical hash of the complete packet,
+the ordered validation outcome, deduplicated entity identities, quantity values, and
+output authority. Replaying the same packet produces the same receipt.
+
+## Synthetic fixture
+
+`fixtures/synthetic/architectural_slice_v01.json` is the single positive fixture for
+this slice. It is public-safe and fully synthetic. It contains two pinned source
+revisions, exact evidence locators, a control dimension, duplicate plan/section or
+elevation representations, a non-instance legend sample, three measurements, and one
+within-tolerance architectural/structural comparison.
+
+Negative tests derive independent in-memory variants from that positive fixture.
+They cover unverified, conflicting, and incomplete scale control; missing evidence;
+revision mixing and stale revisions; ambiguous physical identity; structural
+conflict; and malformed input. No negative fixture files or non-public data are used.

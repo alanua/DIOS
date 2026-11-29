@@ -1,0 +1,46 @@
+{
+  "fixture_id": "ARCHITECTURAL_SLICE_V01_PUBLIC_SAFE",
+  "classification": "PUBLIC_SAFE_SYNTHETIC_ONLY",
+  "revision_set": {
+    "revision_set_id": "revset:synthetic-v01",
+    "members": [
+      {
+        "technical_source_revision_id": "tsr:synthetic-architectural:r1",
+        "content_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "current_content_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "technical_source_revision_id": "tsr:synthetic-structural:r1",
+        "content_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "current_content_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  },
+  "evidence_locations": [
+    {"evidence_id": "ev:scale", "document_id": "synthetic-architectural", "revision": "R1", "sheet": "A-101", "page": 1, "locator": "box:scale-control"},
+    {"evidence_id": "ev:room", "document_id": "synthetic-architectural", "revision": "R1", "sheet": "A-101", "page": 1, "locator": "polygon:room-01"},
+    {"evidence_id": "ev:wall-plan", "document_id": "synthetic-architectural", "revision": "R1", "sheet": "A-101", "page": 1, "locator": "line:wall-01"},
+    {"evidence_id": "ev:wall-section", "document_id": "synthetic-architectural", "revision": "R1", "sheet": "A-401", "page": 2, "locator": "section:wall-01"},
+    {"evidence_id": "ev:opening-plan", "document_id": "synthetic-architectural", "revision": "R1", "sheet": "A-101", "page": 1, "locator": "symbol:opening-01"},
+    {"evidence_id": "ev:opening-elevation", "document_id": "synthetic-architectural", "revision": "R1", "sheet": "A-401", "page": 2, "locator": "elevation:opening-01"},
+    {"evidence_id": "ev:arch-grid", "document_id": "synthetic-architectural", "revision": "R1", "sheet": "A-101", "page": 1, "locator": "grid:B4"},
+    {"evidence_id": "ev:struct-grid", "document_id": "synthetic-structural", "revision": "R1", "sheet": "S-101", "page": 1, "locator": "grid:B4"}
+  ],
+  "scale_control": {"status": "VERIFIED", "drawing_value": "100", "real_value": "5000", "drawing_unit": "mm", "real_unit": "mm", "evidence_refs": ["ev:scale"]},
+  "representations": [
+    {"representation_id": "rep:room-plan", "technical_entity_id": "entity:room-01", "role": "INSTALLED_INSTANCE", "physical_identity_status": "UNIQUE_INSTANCE", "evidence_refs": ["ev:room"]},
+    {"representation_id": "rep:wall-plan", "technical_entity_id": "entity:wall-01", "role": "INSTALLED_INSTANCE", "physical_identity_status": "UNIQUE_INSTANCE", "evidence_refs": ["ev:wall-plan"]},
+    {"representation_id": "rep:wall-section", "technical_entity_id": "entity:wall-01", "role": "INSTALLED_INSTANCE", "physical_identity_status": "DUPLICATE_REPRESENTATION", "evidence_refs": ["ev:wall-section"]},
+    {"representation_id": "rep:opening-plan", "technical_entity_id": "entity:opening-01", "role": "INSTALLED_INSTANCE", "physical_identity_status": "UNIQUE_INSTANCE", "evidence_refs": ["ev:opening-plan"]},
+    {"representation_id": "rep:opening-elevation", "technical_entity_id": "entity:opening-01", "role": "INSTALLED_INSTANCE", "physical_identity_status": "DUPLICATE_REPRESENTATION", "evidence_refs": ["ev:opening-elevation"]},
+    {"representation_id": "rep:opening-legend", "technical_entity_id": "entity:opening-type", "role": "LEGEND_SAMPLE", "physical_identity_status": "NON_INSTANCE", "evidence_refs": ["ev:opening-elevation"]}
+  ],
+  "measurements": [
+    {"measurement_id": "measurement:room-01-area", "revision_set_id": "revset:synthetic-v01", "technical_entity_id": "entity:room-01", "kind": "AREA", "value": "20.00", "unit": "m2", "method_id": "method:polygon-area:v1", "formula": "POLYGON_AREA(room-01)", "evidence_refs": ["ev:room"]},
+    {"measurement_id": "measurement:wall-01-length", "revision_set_id": "revset:synthetic-v01", "technical_entity_id": "entity:wall-01", "kind": "LENGTH", "value": "5.00", "unit": "m", "method_id": "method:wall-axis:v1", "formula": "GEOMETRY_LENGTH(wall-01)", "evidence_refs": ["ev:wall-plan", "ev:wall-section"]},
+    {"measurement_id": "measurement:opening-01-area", "revision_set_id": "revset:synthetic-v01", "technical_entity_id": "entity:opening-01", "kind": "AREA", "value": "1.89", "unit": "m2", "method_id": "method:opening-area:v1", "formula": "WIDTH(opening-01) * HEIGHT(opening-01)", "evidence_refs": ["ev:opening-plan", "ev:opening-elevation"]}
+  ],
+  "structural_cross_checks": [
+    {"technical_entity_id": "entity:grid-B4", "architectural_offset_mm": "0", "structural_offset_mm": "5", "tolerance_mm": "10", "architectural_evidence_ref": "ev:arch-grid", "structural_evidence_ref": "ev:struct-grid"}
+  ]
+}
