@@ -13,8 +13,9 @@ persist records, grant authority, or mutate project state.
 
 `evaluate_architectural_slice(packet)` checks, in one deterministic pass:
 
-1. every pinned revision hash still matches the registered current hash, and each
-   evidence document/revision pair resolves to exactly one pinned source revision;
+1. every pinned revision hash still matches the registered current hash, source
+   revision IDs are unique, and each evidence locator names one immutable source
+   revision ID whose document and revision metadata match that member;
 2. every measurement names the one exact revision set;
 3. a verified, positive control dimension has same-unit drawing and real values and
    registered evidence;
@@ -24,19 +25,21 @@ persist records, grant authority, or mutate project state.
    samples are excluded and unresolved physical identity blocks use;
 6. architectural and structural offsets agree within an explicit tolerance, and
    their evidence identifies independent architectural and structural documents;
-7. room polygons have positive shoelace area, wall axes have only positive-length
-   segments, and wall/opening dimensions are positive;
+7. room polygon rings are explicitly closed, simple (non-self-intersecting), and
+   have positive shoelace area; wall axes have only positive-length segments; and
+   wall/opening dimensions are positive;
 8. every opening has an installed parent wall, each wall deduction covers exactly
    its uniquely linked openings once, and gross/net dependencies remain on that wall.
 
 After all gates pass, the evaluator applies the verified control-dimension factor to
 the drawing geometry using `Decimal` arithmetic. Polygon square millimetres are
 scaled and converted to square metres, polyline millimetres are scaled and converted
-to metres, and wall/opening dimensions are scaled before derivation. Wall gross area
-is length times evidence-backed section height; opening deduction is the sum of
-exactly the parent-linked opening areas; net area is gross less deduction. Installed
-opening count uses unique installed identities, not the number of plan, section,
-elevation, or legend representations.
+to metres, and opening dimensions are scaled before derivation. The wall height is
+the explicitly evidenced 2800 mm physical section dimension, independent of drawing
+scale. Wall gross area is length times that evidence-backed section height; deduction
+is the sum of exactly the parent-linked opening areas; net area is gross less
+deduction. Installed opening count uses unique installed identities, not the number
+of plan, section, elevation, or legend representations.
 No caller-supplied measurement value is accepted or passed through.
 
 Failures return a `BLOCKED` result with stable `SliceFailureReason` values and no
@@ -59,14 +62,16 @@ output authority. Replaying the same packet produces the same receipt.
 
 `fixtures/synthetic/architectural_slice_v01.json` is the single positive fixture for
 this slice. It is public-safe and fully synthetic. It contains two pinned source
-revisions, exact evidence locators, a control dimension, explicit polygon, polyline,
-and opening geometry, duplicate plan/section or elevation representations, a
+revisions, exact revision-ID-bound evidence locators, a control dimension, an
+explicitly closed polygon, polyline and opening geometry, a 2800 mm physical wall
+height, duplicate plan/section or elevation representations, a
 non-instance legend sample, eight measurements, and one within-tolerance
 architectural/structural comparison.
 
 Negative tests derive independent in-memory variants from that positive fixture.
 They cover unverified, conflicting, and incomplete scale control; missing evidence;
-revision mixing and stale revisions; ambiguous physical identity; structural
-conflict and non-independent source identity; broken parent/dependency topology;
+revision mixing, duplicate or mismatched immutable revision IDs, and stale revisions;
+ambiguous physical identity; structural conflict and non-independent source identity;
+broken parent/dependency topology; self-intersecting or ambiguously closed polygons;
 and malformed, degenerate, or non-positive geometry.
 No negative fixture files or non-public data are used.
