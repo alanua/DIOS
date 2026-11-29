@@ -32,9 +32,19 @@ silently dropped: a deterministic omission receipt retains its source ID, page,
 path/item indexes, parser operator, and reason. No partial batch is returned on any
 other failure.
 
-Raster images, clipping paths, shadings, patterns, and annotations are outside this
-adapter's observation contract; their absence is not a statement that the PDF lacks
-them. Encrypted/password-protected documents fail closed.
+For a page where `PyMuPDF.Page.get_image_info(hashes=False, xrefs=True)` reports any
+raster content, the adapter adds exactly one `PDF_RASTER_CONTENT_PRESENCE` observation.
+It remains `UNKNOWN` / `NEEDS_REVIEW`; its deterministic source ID is bound to the
+exact content hash and page. Its box is the page crop box and means only “this page,”
+not raster geometry. The value retains the exact parser API and arguments that
+reported presence. Text and vector observations on the same page are preserved.
+
+The presence record deliberately omits image boxes, transforms, pixel or physical
+dimensions, hashes, xrefs, occurrence counts, object identity, and quantities. It is
+not OCR and does not identify what the raster depicts. Clipping paths, shadings,
+patterns, and annotations remain outside this adapter's observation contract; their
+absence is not a statement that the PDF lacks them. Encrypted/password-protected
+documents fail closed.
 
 ## Coordinate and semantic limitations
 
@@ -52,5 +62,6 @@ operand produces a typed `PdfObservationError`.
 The real-parser test gate is explicit: parser regressions run only when the `pdf`
 optional dependency is installed, and otherwise skip with an installation message.
 Fixtures are generated entirely in memory and contain public-safe synthetic text and
-geometry only. Tests verify stable hashes, provenance, page metadata, and fail-closed
-behavior without asserting a one-to-one PDF-operator or technical-instance count.
+geometry or raster pixels only. Tests verify stable hashes, provenance, page metadata,
+mixed-page preservation, raster-only page presence, and fail-closed behavior without
+asserting a one-to-one PDF-operator or technical-instance count.

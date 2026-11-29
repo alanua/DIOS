@@ -13,22 +13,35 @@ HAS_FITZ = importlib.util.find_spec("fitz") is not None
 @unittest.skipUnless(HAS_FITZ, "install the 'pdf' optional dependency (real-parser test gate)")
 class PdfParserObservationTests(unittest.TestCase):
     @staticmethod
-    def synthetic_pdf(*, pages: int = 1, curve: bool = False, rectangle: bool = False, rotation: int = 0) -> bytes:
+    def synthetic_pdf(
+        *,
+        pages: int = 1,
+        curve: bool = False,
+        rectangle: bool = False,
+        raster: bool = False,
+        include_text_and_vector: bool = True,
+        rotation: int = 0,
+    ) -> bytes:
         import fitz
 
         document = fitz.open()
         for index in range(pages):
             page = document.new_page(width=300, height=200)
             page.set_rotation(rotation)
-            page.insert_text((40, 60), f"Synthetic page {index + 1}")
-            shape = page.new_shape()
-            shape.draw_line((20, 100), (180, 125))
-            if curve:
-                shape.draw_bezier((20, 150), (60, 120), (100, 180), (160, 150))
-            if rectangle:
-                shape.draw_rect((200, 100, 250, 150))
-            shape.finish(color=(0, 0, 0))
-            shape.commit()
+            if include_text_and_vector:
+                page.insert_text((40, 60), f"Synthetic page {index + 1}")
+                shape = page.new_shape()
+                shape.draw_line((20, 100), (180, 125))
+                if curve:
+                    shape.draw_bezier((20, 150), (60, 120), (100, 180), (160, 150))
+                if rectangle:
+                    shape.draw_rect((200, 100, 250, 150))
+                shape.finish(color=(0, 0, 0))
+                shape.commit()
+            if raster:
+                pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 2, 2), False)
+                pixmap.clear_with(0x5A)
+                page.insert_image((210, 20, 250, 60), pixmap=pixmap)
         result = document.tobytes(garbage=4, deflate=True)
         document.close()
         return result
@@ -55,6 +68,44 @@ class PdfParserObservationTests(unittest.TestCase):
         self.assertEqual(len({item.source_id for item in first.observations}), len(first.observations))
         self.assertTrue(all(item.data_class == "UNKNOWN" for item in first.observations))
         self.assertTrue(all(item.verification_status == "NEEDS_REVIEW" for item in first.observations))
+
+    def test_mixed_page_preserves_text_and_vectors_and_adds_page_raster_presence(self) -> None:
+        content = self.synthetic_pdf(raster=True)
+        batch = observe_pdf(content, source_artifact_id="mixed-pdf", artifact_revision_id="rev-raster")
+
+        types = [item.observation_type for item in batch.observations]
+        self.assertIn("PDF_POSITIONED_TEXT", types)
+        self.assertIn("PDF_VECTOR_PATH_ITEM", types)
+        raster = [item for item in batch.observations if item.observation_type == "PDF_RASTER_CONTENT_PRESENCE"]
+        self.assertEqual(len(raster), 1)
+        self.assertEqual(raster[0].bounding_box, batch.pages[0].crop_box)
+        self.assertEqual(raster[0].source_id, f"{hashlib.sha256(content).hexdigest()}:p1:raster:presence")
+        self.assertEqual(raster[0].data_class, "UNKNOWN")
+        self.assertEqual(raster[0].verification_status, "NEEDS_REVIEW")
+        self.assertEqual(raster[0].value, {
+            "presence": "PARSER_REPORTED",
+            "scope": "PAGE",
+            "parser_api": "PyMuPDF.Page.get_image_info",
+            "parser_arguments": {"hashes": False, "xrefs": True},
+        })
+
+    def test_raster_only_page_returns_presence_without_inferred_raster_details(self) -> None:
+        content = self.synthetic_pdf(raster=True, include_text_and_vector=False)
+        batch = observe_pdf(content, source_artifact_id="raster-only", artifact_revision_id="rev-a")
+
+        self.assertEqual(batch.content_sha256, hashlib.sha256(content).hexdigest())
+        self.assertEqual(batch.source_artifact_id, "raster-only")
+        self.assertEqual(batch.artifact_revision_id, "rev-a")
+        self.assertEqual(len(batch.observations), 1)
+        raster = batch.observations[0]
+        self.assertEqual(raster.observation_type, "PDF_RASTER_CONTENT_PRESENCE")
+        self.assertEqual(set(raster.value), {"presence", "scope", "parser_api", "parser_arguments"})
+        serialized_value = repr(raster.value).lower()
+        # "xrefs" occurs only as the documented parser argument above; no
+        # parser-returned xref or other raster detail is retained.
+        for forbidden_detail in ("width", "height", "bbox", "transform", "digest", "count", "quantity"):
+            with self.subTest(forbidden_detail=forbidden_detail):
+                self.assertNotIn(forbidden_detail, serialized_value)
 
     def test_bad_document_fails_closed(self) -> None:
         with self.assertRaises(PdfObservationError) as caught:

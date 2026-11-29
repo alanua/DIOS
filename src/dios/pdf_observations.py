@@ -1,4 +1,4 @@
-"""Bounded, evidence-only extraction of PDF text and vector observations."""
+"""Bounded, evidence-only extraction of PDF text, vector, and raster presence."""
 
 from __future__ import annotations
 
@@ -180,7 +180,8 @@ def observe_pdf(
             rotation = int(page.rotation)
             if rotation not in (0, 90, 180, 270):
                 raise PdfObservationError(PdfObservationFailureCode.INVALID_DOCUMENT, f"invalid rotation on page {page_number}")
-            page_metadata.append(PdfPageMetadata(page_number, rotation, _box(page.mediabox), _box(page.cropbox)))
+            page_crop_box = _box(page.cropbox)
+            page_metadata.append(PdfPageMetadata(page_number, rotation, _box(page.mediabox), page_crop_box))
 
             text = page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)
             text_index = 0
@@ -223,6 +224,24 @@ def observe_pdf(
                         path_box,
                         source_id,
                     ))
+
+            # Emit only page-level presence. The parser also reports raster
+            # dimensions, transforms, boxes, digests, and xrefs, but those are
+            # deliberately not retained or promoted to image/object evidence.
+            raster_items = page.get_image_info(hashes=False, xrefs=True)
+            if raster_items:
+                append(PdfObservation(
+                    "PDF_RASTER_CONTENT_PRESENCE",
+                    {
+                        "presence": "PARSER_REPORTED",
+                        "scope": "PAGE",
+                        "parser_api": "PyMuPDF.Page.get_image_info",
+                        "parser_arguments": {"hashes": False, "xrefs": True},
+                    },
+                    page_number,
+                    page_crop_box,
+                    f"{digest}:p{page_number}:raster:presence",
+                ))
 
         return PdfObservationBatch(digest, source_artifact_id, artifact_revision_id, page_count, tuple(page_metadata), tuple(records), tuple(omissions))
     finally:
