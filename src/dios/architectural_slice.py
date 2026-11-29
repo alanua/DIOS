@@ -31,6 +31,7 @@ class SliceFailureReason(StrEnum):
     DUPLICATE_IDENTITY_CONFLICT = "DUPLICATE_IDENTITY_CONFLICT"
     STRUCTURAL_GEOMETRY_CONFLICT = "STRUCTURAL_GEOMETRY_CONFLICT"
     SOURCE_IDENTITY_CONFLICT = "SOURCE_IDENTITY_CONFLICT"
+    TOPOLOGY_CONFLICT = "TOPOLOGY_CONFLICT"
 
 
 class SliceStatus(StrEnum):
@@ -93,6 +94,7 @@ class Measurement:
     formula: str
     evidence_refs: tuple[str, ...]
     geometry: Mapping[str, Any]
+    parent_technical_entity_id: str | None
 
 
 @dataclass(frozen=True)
@@ -242,6 +244,15 @@ def _calculated_value(measurement: Measurement, scale: ScaleControl) -> Decimal:
         raise ValueError("geometry must use drawing millimetres")
 
     if (
+        measurement.kind == "LENGTH"
+        and measurement.unit == "m"
+        and measurement.method_id == "method:wall-height:v1"
+    ):
+        height = _decimal(geometry.get("height"))
+        if height <= 0:
+            raise ValueError("wall height must be positive")
+        return height * scale.factor / Decimal(1_000)
+    if (
         measurement.kind == "AREA"
         and measurement.unit == "m2"
         and measurement.method_id == "method:polygon-area:v1"
@@ -266,6 +277,100 @@ def _calculated_value(measurement: Measurement, scale: ScaleControl) -> Decimal:
             raise ValueError("opening dimensions must be positive")
         return width * height * (scale.factor ** 2) / Decimal(1_000_000)
     raise ValueError("measurement kind, unit, and method do not form a supported calculation")
+
+
+def _calculated_values(
+    measurements: tuple[Measurement, ...],
+    scale: ScaleControl,
+    installed_entity_ids: tuple[str, ...],
+) -> Mapping[str, Decimal]:
+    """Resolve the bounded wall dependency graph, rejecting disconnected topology."""
+
+    by_id = {item.measurement_id: item for item in measurements}
+    values: dict[str, Decimal] = {}
+    resolving: set[str] = set()
+
+    def dependency(measurement: Measurement, key: str) -> Measurement:
+        dependency_id = measurement.geometry.get(key)
+        if not isinstance(dependency_id, str) or dependency_id not in by_id:
+            raise LookupError(f"missing measurement dependency: {key}")
+        item = by_id[dependency_id]
+        if item.technical_entity_id != measurement.technical_entity_id:
+            raise LookupError("wall derivations must remain on one technical entity")
+        return item
+
+    def resolve(measurement: Measurement) -> Decimal:
+        if measurement.measurement_id in values:
+            return values[measurement.measurement_id]
+        if measurement.measurement_id in resolving:
+            raise LookupError("cyclic measurement dependency")
+        if not isinstance(measurement.geometry, Mapping):
+            raise ValueError("measurement geometry must be an object")
+        resolving.add(measurement.measurement_id)
+        method = measurement.method_id
+        expected_signature = {
+            "method:wall-gross-area:v1": ("AREA", "m2"),
+            "method:wall-opening-deduction:v1": ("AREA", "m2"),
+            "method:wall-net-area:v1": ("AREA", "m2"),
+            "method:installed-opening-count:v1": ("COUNT", "each"),
+        }.get(method)
+        if expected_signature and (measurement.kind, measurement.unit) != expected_signature:
+            raise LookupError("derived measurement has an invalid kind or unit")
+        if method == "method:wall-gross-area:v1":
+            length = dependency(measurement, "length_measurement_id")
+            height = dependency(measurement, "height_measurement_id")
+            if length.kind != "LENGTH" or height.method_id != "method:wall-height:v1":
+                raise LookupError("gross area requires wall length and height")
+            value = resolve(length) * resolve(height)
+        elif method == "method:wall-opening-deduction:v1":
+            opening_ids = _strings(measurement.geometry.get("opening_measurement_ids"))
+            if len(opening_ids) != len(set(opening_ids)):
+                raise LookupError("an opening may be deducted only once")
+            linked = tuple(
+                item
+                for item in measurements
+                if item.method_id == "method:opening-area:v1"
+                and item.parent_technical_entity_id == measurement.technical_entity_id
+            )
+            if set(opening_ids) != {item.measurement_id for item in linked}:
+                raise LookupError("deduction must cover exactly the parent-linked openings")
+            value = sum((resolve(by_id[item_id]) for item_id in opening_ids), Decimal(0))
+        elif method == "method:wall-net-area:v1":
+            gross = dependency(measurement, "gross_measurement_id")
+            deduction = dependency(measurement, "deduction_measurement_id")
+            if (
+                gross.method_id != "method:wall-gross-area:v1"
+                or deduction.method_id != "method:wall-opening-deduction:v1"
+            ):
+                raise LookupError("net area requires gross area and opening deduction")
+            value = resolve(gross) - resolve(deduction)
+            if value < 0:
+                raise LookupError("opening deduction exceeds gross wall area")
+        elif method == "method:installed-opening-count:v1":
+            linked_entity_ids = {
+                item.technical_entity_id
+                for item in measurements
+                if item.method_id == "method:opening-area:v1"
+                and item.parent_technical_entity_id == measurement.technical_entity_id
+            }
+            if not linked_entity_ids or not linked_entity_ids.issubset(installed_entity_ids):
+                raise LookupError("count requires installed parent-linked openings")
+            value = Decimal(len(linked_entity_ids))
+        else:
+            if method == "method:opening-area:v1":
+                if (
+                    not measurement.parent_technical_entity_id
+                    or measurement.parent_technical_entity_id not in installed_entity_ids
+                ):
+                    raise LookupError("opening must identify an installed parent wall")
+            value = _calculated_value(measurement, scale)
+        resolving.remove(measurement.measurement_id)
+        values[measurement.measurement_id] = value
+        return value
+
+    for measurement in measurements:
+        resolve(measurement)
+    return MappingProxyType(values)
 
 
 def evaluate_architectural_slice(packet: Mapping[str, Any]) -> ArchitecturalSliceResult:
@@ -383,6 +488,11 @@ def evaluate_architectural_slice(packet: Mapping[str, Any]) -> ArchitecturalSlic
                 formula=str(item["formula"]),
                 evidence_refs=_strings(item["evidence_refs"]),
                 geometry=item["geometry"],
+                parent_technical_entity_id=(
+                    str(item["parent_technical_entity_id"])
+                    if "parent_technical_entity_id" in item
+                    else None
+                ),
             )
             for item in packet["measurements"]
         )
@@ -434,13 +544,14 @@ def evaluate_architectural_slice(packet: Mapping[str, Any]) -> ArchitecturalSlic
     quantities: tuple[ProvisionalQuantity, ...] = ()
     if not failure_reasons:
         try:
+            calculated_values = _calculated_values(measurements, scale, installed_entity_ids)
             quantities = tuple(
                 ProvisionalQuantity(
                     quantity_id=f"quantity:{measurement.measurement_id}",
                     technical_entity_id=measurement.technical_entity_id,
                     measurement_id=measurement.measurement_id,
                     kind=measurement.kind,
-                    value=_calculated_value(measurement, scale),
+                    value=calculated_values[measurement.measurement_id],
                     unit=measurement.unit,
                     data_class=DataClass.CALCULATED,
                     verification_status=VerificationStatus.NEEDS_REVIEW,
@@ -448,6 +559,11 @@ def evaluate_architectural_slice(packet: Mapping[str, Any]) -> ArchitecturalSlic
                 )
                 for measurement in sorted(measurements, key=lambda item: item.measurement_id)
             )
+        except LookupError:
+            failure_reasons = _deduplicated_reasons(
+                (*failure_reasons, SliceFailureReason.TOPOLOGY_CONFLICT)
+            )
+            quantities = ()
         except (InvalidOperation, TypeError, ValueError):
             failure_reasons = _deduplicated_reasons(
                 (*failure_reasons, SliceFailureReason.INVALID_INPUT)

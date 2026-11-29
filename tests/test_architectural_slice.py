@@ -45,9 +45,9 @@ class ArchitecturalSliceTests(unittest.TestCase):
         self.assertEqual(first.deterministic_receipt, second.deterministic_receipt)
         self.assertEqual(
             first.deterministic_receipt,
-            "6e979abbfab2dcf7951e62ca99e4d8660a005986f8c4c4794529e92af2ed7080",
+            "f7de6a9ebc1475756941a1ac628f7125a353bb47eb831b8d5bfc9316440c1cb0",
         )
-        self.assertEqual(len(first.quantities), 3)
+        self.assertEqual(len(first.quantities), 8)
         self.assertTrue(first.review_only)
         self.assertTrue(
             all(q.verification_status is VerificationStatus.NEEDS_REVIEW for q in first.quantities)
@@ -58,8 +58,16 @@ class ArchitecturalSliceTests(unittest.TestCase):
         result = evaluate_architectural_slice(fixture())
         values = {quantity.measurement_id: quantity.value for quantity in result.quantities}
         self.assertEqual(values["measurement:room-01-area"], Decimal("20"))
+
+    def test_wall_completion_has_exact_numeric_acceptance(self) -> None:
+        result = evaluate_architectural_slice(fixture())
+        values = {quantity.measurement_id: quantity.value for quantity in result.quantities}
         self.assertEqual(values["measurement:wall-01-length"], Decimal("5"))
-        self.assertEqual(values["measurement:opening-01-area"], Decimal("1.89"))
+        self.assertEqual(values["measurement:wall-01-height"], Decimal("3"))
+        self.assertEqual(values["measurement:wall-01-gross-area"], Decimal("15"))
+        self.assertEqual(values["measurement:wall-01-opening-deduction"], Decimal("1.89"))
+        self.assertEqual(values["measurement:wall-01-net-area"], Decimal("13.11"))
+        self.assertEqual(values["measurement:wall-01-installed-opening-count"], Decimal("1"))
 
     def test_claimed_measurement_value_cannot_control_calculation(self) -> None:
         packet = fixture()
@@ -151,7 +159,47 @@ class ArchitecturalSliceTests(unittest.TestCase):
 
     def test_non_positive_opening_dimension_fails_closed(self) -> None:
         packet = fixture()
-        packet["measurements"][2]["geometry"]["height"] = "0"
+        opening = next(
+            item for item in packet["measurements"]
+            if item["measurement_id"] == "measurement:opening-01-area"
+        )
+        opening["geometry"]["height"] = "0"
+        self.assert_blocked(packet, SliceFailureReason.INVALID_INPUT)
+
+    def test_opening_without_parent_wall_fails_topology_closed(self) -> None:
+        packet = fixture()
+        opening = next(
+            item for item in packet["measurements"]
+            if item["measurement_id"] == "measurement:opening-01-area"
+        )
+        del opening["parent_technical_entity_id"]
+        self.assert_blocked(packet, SliceFailureReason.TOPOLOGY_CONFLICT)
+
+    def test_deduction_cannot_omit_a_parent_linked_opening(self) -> None:
+        packet = fixture()
+        deduction = next(
+            item for item in packet["measurements"]
+            if item["measurement_id"] == "measurement:wall-01-opening-deduction"
+        )
+        deduction["geometry"]["opening_measurement_ids"] = []
+        self.assert_blocked(packet, SliceFailureReason.TOPOLOGY_CONFLICT)
+
+    def test_net_area_requires_same_wall_gross_dependency(self) -> None:
+        packet = fixture()
+        net = next(
+            item for item in packet["measurements"]
+            if item["measurement_id"] == "measurement:wall-01-net-area"
+        )
+        net["geometry"]["gross_measurement_id"] = "measurement:room-01-area"
+        self.assert_blocked(packet, SliceFailureReason.TOPOLOGY_CONFLICT)
+
+    def test_non_positive_wall_height_fails_closed(self) -> None:
+        packet = fixture()
+        height = next(
+            item for item in packet["measurements"]
+            if item["measurement_id"] == "measurement:wall-01-height"
+        )
+        height["geometry"]["height"] = "0"
         self.assert_blocked(packet, SliceFailureReason.INVALID_INPUT)
 
     def test_malformed_input_returns_typed_failure_instead_of_raising(self) -> None:

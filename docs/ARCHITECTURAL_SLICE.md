@@ -25,12 +25,18 @@ persist records, grant authority, or mutate project state.
 6. architectural and structural offsets agree within an explicit tolerance, and
    their evidence identifies independent architectural and structural documents;
 7. room polygons have positive shoelace area, wall axes have only positive-length
-   segments, and opening width and height are positive drawing dimensions.
+   segments, and wall/opening dimensions are positive;
+8. every opening has an installed parent wall, each wall deduction covers exactly
+   its uniquely linked openings once, and gross/net dependencies remain on that wall.
 
 After all gates pass, the evaluator applies the verified control-dimension factor to
 the drawing geometry using `Decimal` arithmetic. Polygon square millimetres are
 scaled and converted to square metres, polyline millimetres are scaled and converted
-to metres, and opening width times height is scaled and converted to square metres.
+to metres, and wall/opening dimensions are scaled before derivation. Wall gross area
+is length times evidence-backed section height; opening deduction is the sum of
+exactly the parent-linked opening areas; net area is gross less deduction. Installed
+opening count uses unique installed identities, not the number of plan, section,
+elevation, or legend representations.
 No caller-supplied measurement value is accepted or passed through.
 
 Failures return a `BLOCKED` result with stable `SliceFailureReason` values and no
@@ -55,11 +61,12 @@ output authority. Replaying the same packet produces the same receipt.
 this slice. It is public-safe and fully synthetic. It contains two pinned source
 revisions, exact evidence locators, a control dimension, explicit polygon, polyline,
 and opening geometry, duplicate plan/section or elevation representations, a
-non-instance legend sample, three measurements, and one within-tolerance
+non-instance legend sample, eight measurements, and one within-tolerance
 architectural/structural comparison.
 
 Negative tests derive independent in-memory variants from that positive fixture.
 They cover unverified, conflicting, and incomplete scale control; missing evidence;
 revision mixing and stale revisions; ambiguous physical identity; structural
-conflict and non-independent source identity; and malformed or degenerate geometry.
+conflict and non-independent source identity; broken parent/dependency topology;
+and malformed, degenerate, or non-positive geometry.
 No negative fixture files or non-public data are used.
