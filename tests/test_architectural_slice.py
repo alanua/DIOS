@@ -45,7 +45,7 @@ class ArchitecturalSliceTests(unittest.TestCase):
         self.assertEqual(first.deterministic_receipt, second.deterministic_receipt)
         self.assertEqual(
             first.deterministic_receipt,
-            "f7de6a9ebc1475756941a1ac628f7125a353bb47eb831b8d5bfc9316440c1cb0",
+            "1e07c5d5efdb25a4376a3761397731ffcfcdd1e21495cb7ffebcf98eb9de1b2e",
         )
         self.assertEqual(len(first.quantities), 8)
         self.assertTrue(first.review_only)
@@ -63,11 +63,18 @@ class ArchitecturalSliceTests(unittest.TestCase):
         result = evaluate_architectural_slice(fixture())
         values = {quantity.measurement_id: quantity.value for quantity in result.quantities}
         self.assertEqual(values["measurement:wall-01-length"], Decimal("5"))
-        self.assertEqual(values["measurement:wall-01-height"], Decimal("3"))
-        self.assertEqual(values["measurement:wall-01-gross-area"], Decimal("15"))
+        self.assertEqual(values["measurement:wall-01-height"], Decimal("2.8"))
+        self.assertEqual(values["measurement:wall-01-gross-area"], Decimal("14.0"))
         self.assertEqual(values["measurement:wall-01-opening-deduction"], Decimal("1.89"))
-        self.assertEqual(values["measurement:wall-01-net-area"], Decimal("13.11"))
+        self.assertEqual(values["measurement:wall-01-net-area"], Decimal("12.11"))
         self.assertEqual(values["measurement:wall-01-installed-opening-count"], Decimal("1"))
+
+    def test_wall_height_is_an_explicit_physical_dimension_not_drawing_scale(self) -> None:
+        packet = fixture()
+        packet["scale_control"]["real_value"] = "10000"
+        result = evaluate_architectural_slice(packet)
+        values = {quantity.measurement_id: quantity.value for quantity in result.quantities}
+        self.assertEqual(values["measurement:wall-01-height"], Decimal("2.8"))
 
     def test_claimed_measurement_value_cannot_control_calculation(self) -> None:
         packet = fixture()
@@ -123,6 +130,18 @@ class ArchitecturalSliceTests(unittest.TestCase):
         packet["evidence_locations"][0]["revision"] = "R2"
         self.assert_blocked(packet, SliceFailureReason.REVISION_MISMATCH)
 
+    def test_evidence_must_pin_the_immutable_source_revision_id(self) -> None:
+        packet = fixture()
+        packet["evidence_locations"][0]["technical_source_revision_id"] = "tsr:unknown"
+        self.assert_blocked(packet, SliceFailureReason.REVISION_MISMATCH)
+
+    def test_duplicate_technical_source_revision_id_fails_closed(self) -> None:
+        packet = fixture()
+        packet["revision_set"]["members"][1]["technical_source_revision_id"] = (
+            packet["revision_set"]["members"][0]["technical_source_revision_id"]
+        )
+        self.assert_blocked(packet, SliceFailureReason.INVALID_INPUT)
+
     def test_stale_registered_revision_fails_closed(self) -> None:
         packet = fixture()
         packet["revision_set"]["members"][0]["current_content_hash"] = "c" * 64
@@ -150,6 +169,18 @@ class ArchitecturalSliceTests(unittest.TestCase):
     def test_degenerate_polygon_fails_closed(self) -> None:
         packet = fixture()
         packet["measurements"][0]["geometry"]["points"] = [[0, 0], [1, 1], [2, 2]]
+        self.assert_blocked(packet, SliceFailureReason.INVALID_INPUT)
+
+    def test_self_intersecting_polygon_fails_closed(self) -> None:
+        packet = fixture()
+        packet["measurements"][0]["geometry"]["points"] = [
+            [0, 0], [100, 80], [0, 80], [100, 0], [0, 0]
+        ]
+        self.assert_blocked(packet, SliceFailureReason.INVALID_INPUT)
+
+    def test_implicitly_closed_polygon_fails_closed_as_ambiguous(self) -> None:
+        packet = fixture()
+        packet["measurements"][0]["geometry"]["points"].pop()
         self.assert_blocked(packet, SliceFailureReason.INVALID_INPUT)
 
     def test_zero_length_wall_segment_fails_closed(self) -> None:
@@ -199,7 +230,7 @@ class ArchitecturalSliceTests(unittest.TestCase):
             item for item in packet["measurements"]
             if item["measurement_id"] == "measurement:wall-01-height"
         )
-        height["geometry"]["height"] = "0"
+        height["geometry"]["physical_height_mm"] = "0"
         self.assert_blocked(packet, SliceFailureReason.INVALID_INPUT)
 
     def test_malformed_input_returns_typed_failure_instead_of_raising(self) -> None:

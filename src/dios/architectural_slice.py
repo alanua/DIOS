@@ -46,6 +46,7 @@ class OutputAuthority(StrEnum):
 @dataclass(frozen=True)
 class EvidenceLocation:
     evidence_id: str
+    technical_source_revision_id: str
     source: SourceRef
     locator: str
 
@@ -212,11 +213,67 @@ def _points(value: Any, minimum: int) -> tuple[tuple[Decimal, Decimal], ...]:
 
 
 def _polygon_area(points: tuple[tuple[Decimal, Decimal], ...]) -> Decimal:
-    if len(set(points)) < 3:
+    if points[0] != points[-1]:
+        raise ValueError("polygon ring must be explicitly closed")
+    vertices = points[:-1]
+    if len(set(vertices)) != len(vertices) or len(vertices) < 3:
         raise ValueError("polygon must have at least three distinct points")
+
+    def orientation(
+        first: tuple[Decimal, Decimal],
+        second: tuple[Decimal, Decimal],
+        third: tuple[Decimal, Decimal],
+    ) -> Decimal:
+        return ((second[0] - first[0]) * (third[1] - first[1])) - (
+            (second[1] - first[1]) * (third[0] - first[0])
+        )
+
+    def on_segment(
+        first: tuple[Decimal, Decimal],
+        point: tuple[Decimal, Decimal],
+        second: tuple[Decimal, Decimal],
+    ) -> bool:
+        return (
+            min(first[0], second[0]) <= point[0] <= max(first[0], second[0])
+            and min(first[1], second[1]) <= point[1] <= max(first[1], second[1])
+        )
+
+    def intersects(
+        first: tuple[Decimal, Decimal],
+        second: tuple[Decimal, Decimal],
+        third: tuple[Decimal, Decimal],
+        fourth: tuple[Decimal, Decimal],
+    ) -> bool:
+        orientations = (
+            orientation(first, second, third),
+            orientation(first, second, fourth),
+            orientation(third, fourth, first),
+            orientation(third, fourth, second),
+        )
+        if orientations[0] * orientations[1] < 0 and orientations[2] * orientations[3] < 0:
+            return True
+        return any(
+            value == 0 and on_segment(start, point, end)
+            for value, start, point, end in (
+                (orientations[0], first, third, second),
+                (orientations[1], first, fourth, second),
+                (orientations[2], third, first, fourth),
+                (orientations[3], third, second, fourth),
+            )
+        )
+
+    segments = tuple(zip(points, points[1:]))
+    for first_index, first_segment in enumerate(segments):
+        for second_index in range(first_index + 1, len(segments)):
+            if second_index in {first_index + 1} or (
+                first_index == 0 and second_index == len(segments) - 1
+            ):
+                continue
+            if intersects(*first_segment, *segments[second_index]):
+                raise ValueError("polygon ring must not self-intersect")
     twice_area = sum(
         (x1 * y2) - (x2 * y1)
-        for (x1, y1), (x2, y2) in zip(points, points[1:] + points[:1])
+        for (x1, y1), (x2, y2) in segments
     )
     area = abs(twice_area) / Decimal(2)
     if area == 0:
@@ -248,10 +305,10 @@ def _calculated_value(measurement: Measurement, scale: ScaleControl) -> Decimal:
         and measurement.unit == "m"
         and measurement.method_id == "method:wall-height:v1"
     ):
-        height = _decimal(geometry.get("height"))
+        height = _decimal(geometry.get("physical_height_mm"))
         if height <= 0:
             raise ValueError("wall height must be positive")
-        return height * scale.factor / Decimal(1_000)
+        return height / Decimal(1_000)
     if (
         measurement.kind == "AREA"
         and measurement.unit == "m2"
@@ -400,13 +457,16 @@ def evaluate_architectural_slice(packet: Mapping[str, Any]) -> ArchitecturalSlic
             raise ValueError("revision set must have members")
         if any(member.content_hash != member.current_content_hash for member in members):
             reasons.append(SliceFailureReason.STALE_REVISION)
-        revision_sources = {(member.document_id, member.revision) for member in members}
-        if len(revision_sources) != len(members):
-            raise ValueError("revision members must identify independent sources")
+        revision_members_by_id = {
+            member.technical_source_revision_id: member for member in members
+        }
+        if len(revision_members_by_id) != len(members):
+            raise ValueError("technical source revision ids must be unique")
 
         evidence = tuple(
             EvidenceLocation(
                 evidence_id=str(item["evidence_id"]),
+                technical_source_revision_id=str(item["technical_source_revision_id"]),
                 source=SourceRef(
                     document_id=str(item["document_id"]),
                     revision=str(item["revision"]),
@@ -423,7 +483,11 @@ def evaluate_architectural_slice(packet: Mapping[str, Any]) -> ArchitecturalSlic
         if len(evidence_ids) != len(evidence) or any(item.source.validate() for item in evidence):
             raise ValueError("invalid or duplicate evidence")
         if any(
-            (item.source.document_id, item.source.revision) not in revision_sources
+            item.technical_source_revision_id not in revision_members_by_id
+            or item.source.document_id
+            != revision_members_by_id[item.technical_source_revision_id].document_id
+            or item.source.revision
+            != revision_members_by_id[item.technical_source_revision_id].revision
             for item in evidence
         ):
             reasons.append(SliceFailureReason.REVISION_MISMATCH)
