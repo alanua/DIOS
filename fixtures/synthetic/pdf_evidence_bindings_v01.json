@@ -1,13 +1,16 @@
 {
   "fixture_version": "pdf-evidence-bindings-v01",
   "privacy_class": "PUBLIC_SAFE_SYNTHETIC_ONLY",
-  "source": {
-    "source_artifact_id": "synthetic",
-    "artifact_revision_id": "rev-1",
-    "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  },
+  "sources": [
+    {"source_artifact_id": "synthetic-primary", "artifact_revision_id": "rev-1", "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "document_ref": "document-primary", "source_role": "PRIMARY"},
+    {"source_artifact_id": "synthetic-supporting", "artifact_revision_id": "rev-2", "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "document_ref": "document-supporting", "source_role": "SUPPORTING"}
+  ],
   "accepted_mapping": {
     "mapping_id": "review-map-1",
+    "source_artifact_id": "synthetic-primary",
+    "artifact_revision_id": "rev-1",
+    "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source_role": "PRIMARY",
     "observation_source_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:p1:path:0:item:0",
     "page_number": 1,
     "parser_operator": "l",
@@ -16,14 +19,21 @@
     "coordinate_transform": {
       "from_coordinate_system": "PDF_PAGE_SPACE_POINTS_TOP_LEFT",
       "to_coordinate_system": "REVIEW_SPACE",
-      "affine": [1, 0, 0, 1, 0, 0]
+      "affine": [1, 0, 0, 1, 0, 0],
+      "approved_for_geometry": true,
+      "approval_ref": "synthetic-geometry-approval-7"
     },
-    "expected_status": "REVIEW_ONLY"
+    "expected_authority": "REFERENCE_ONLY",
+    "expected_verification_status": "NEEDS_REVIEW",
+    "evidence_location_keys": ["source_artifact_id", "technical_source_revision_id", "document_ref", "view_or_zone_ref", "coordinate_system_ref", "content_fragment_hash", "locator"]
   },
   "rejected_examples": [
     {"mutation": "content_sha256 differs", "reason": "PDF_EVIDENCE_STALE_CONTENT_HASH"},
     {"mutation": "artifact_revision_id absent", "reason": "PDF_EVIDENCE_AMBIGUOUS_REVISION"},
     {"mutation": "coordinate_transform absent", "reason": "PDF_EVIDENCE_MISSING_COORDINATE_TRANSFORM"},
+    {"mutation": "coordinate_transform lacks geometry approval", "reason": "PDF_EVIDENCE_UNAPPROVED_COORDINATE_TRANSFORM"},
+    {"mutation": "source_role differs", "reason": "PDF_EVIDENCE_SOURCE_ROLE_MISMATCH"},
+    {"mutation": "revision and SHA pair is duplicated", "reason": "PDF_EVIDENCE_DUPLICATE_REVISION"},
     {"mutation": "raster presence selected", "reason": "PDF_EVIDENCE_RASTER_PROMOTION_FORBIDDEN"},
     {"mutation": "omitted parser geometry selected", "reason": "PDF_EVIDENCE_UNSUPPORTED_GEOMETRY"},
     {"mutation": "claim_kind is TECHNICAL_COUNT", "reason": "PDF_EVIDENCE_TECHNICAL_COUNT_INFERENCE_FORBIDDEN"}
